@@ -504,6 +504,12 @@ function titleScore(requested, candidate) {
   }
   // Duration is identity too: the requested track's length vs the
   // candidate's. A 608s remix of a 229s song is a different thing.
+  // User rule (Dec 18, absolute): if it is not the song, do not play
+  // it. A remix/live/edit/cover candidate for a plain request is
+  // excluded outright, never a fallback.
+  for (const w of candTitle) {
+    if (VERSION_WORDS.has(w) && !reqAll.has(w)) return 0;
+  }
   const reqDur = Number(requested.duration) || 0;
   const candDur = Number(candidate.duration) || 0;
   if (reqDur > 0 && candDur > 0) {
