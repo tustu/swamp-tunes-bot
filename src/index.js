@@ -118,7 +118,7 @@ async function resolveLinkedTrack(query) {
   const track = await findOnYouTube(metas[0].title, metas[0].artist);
   // The link's own identity wins: exact title, artist and duration, so
   // candidate ranking can tell the song from a remix/live version.
-  return { ...track, title: metas[0].title, artist: metas[0].artist, duration: metas[0].duration || track.duration };
+  return { ...track, title: metas[0].title, artist: metas[0].artist, uploader: metas[0].artist, duration: metas[0].duration || track.duration };
 }
 
 
@@ -174,7 +174,7 @@ function attachInteractionHandler(client) {
             const results = await Promise.allSettled(
               batch.map(async (m) => {
                 const t = await findOnYouTube(m.title, m.artist);
-                return { ...t, title: m.title, artist: m.artist, duration: m.duration || t.duration };
+                return { ...t, title: m.title, artist: m.artist, uploader: m.artist, duration: m.duration || t.duration };
               }),
             );
             for (const r of results) {

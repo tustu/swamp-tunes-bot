@@ -453,6 +453,16 @@ export function isSameSong(requested, candidate) {
 
   if (!artistWords.length) return true;
   if (artistWords.some((w) => tokenHit(w, candTokens))) return true;
+  // Plain re-uploads often carry the exact title and exact duration
+  // with no artist name anywhere (Dec 18: the only plain studio copies
+  // were gate-rejected while remixes named the artists and passed).
+  // Exact distinctive title + duration within 10% is the same song.
+  const reqDur = Number(requested.duration) || 0;
+  const candDur = Number(candidate.duration) || 0;
+  if (distinctiveTokens.length >= 2
+    && distinctiveTokens.every((t) => tokenHit(t, candTokens))
+    && reqDur > 0 && candDur > 0
+    && Math.abs(candDur - reqDur) / reqDur <= 0.10) return true;
   const candUploaderWords = [...normTokens(candidate.uploader || '')]
     .filter((w) => !ARTIST_STOPWORDS.has(w));
   return candUploaderWords.some((w) => tokenHit(w, reqTokens));
@@ -471,7 +481,7 @@ const RESOLVE_BUDGET_MS = 40_000;
 const PREFETCH_BUDGET_MS = 20_000;
 
 /** Coverage of the requested title's distinctive (non-artist) words, 0..1. */
-const VERSION_WORDS = new Set(['fast', 'sped', 'slowed', 'remix', 'cover', 'karaoke', 'instrumental', 'nightcore', 'reverb', 'jersey', 'freestyle', 'live', 'unreleased', 'demo', 'acoustic', 'tribute', 'edit', 'rework', 'flip', 'bootleg', 'mashup']);
+const VERSION_WORDS = new Set(['fast', 'sped', 'slowed', 'remix', 'cover', 'karaoke', 'instrumental', 'nightcore', 'reverb', 'jersey', 'freestyle', 'live', 'unreleased', 'demo', 'acoustic', 'tribute', 'edit', 'rework', 'flip', 'bootleg', 'mashup', 'version']);
 // A mix/compilation is not the song (user order, Nov 26: "paper trail"
 // put on a mix). Penalized harder than versions so the plain track
 // always outranks one unless the request itself asked for a mix.
@@ -532,6 +542,7 @@ function rankedMatches(requested, candidates) {
   return (candidates || [])
     .filter((c) => isSameSong(requested, c))
     .map((c) => ({ c, s: titleScore(requested, c) }))
+    .filter(({ s }) => s > 0)
     .sort((a, b) => b.s - a.s)
     .map(({ c }) => c);
 }
