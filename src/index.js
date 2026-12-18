@@ -118,6 +118,27 @@ async function resolveLinkedTrack(query) {
   return findOnYouTube(metas[0].title, metas[0].artist);
 }
 
+
+/**
+ * A failed defer/edit must never kill the command (Dec 18: /play died
+ * at deferReply with DiscordAPIError[10062] Unknown interaction —
+ * during a deploy overlap two instances race the same interaction,
+ * and the loser, or a slow gateway ack, threw before the song ever
+ * queued). The music matters, not the reply: log it, keep going, and
+ * fall back to a plain channel message for the confirmation.
+ */
+async function safeDefer(interaction) {
+  try { await interaction.deferReply(); return true; } catch (err) {
+    console.error(`[${BOT_NAME}] defer failed, continuing anyway:`, err.message);
+    return false;
+  }
+}
+async function safeEdit(interaction, payload) {
+  try { await interaction.editReply(payload); } catch {
+    try { await interaction.channel?.send(payload); } catch { /* channel gone */ }
+  }
+}
+
 function attachInteractionHandler(client) {
   client.on('interactionCreate', async (interaction) => {
     if (!interaction.isChatInputCommand()) return;
@@ -126,7 +147,7 @@ function attachInteractionHandler(client) {
 
     try {
       if (commandName === 'play') {
-        await interaction.deferReply();
+        await safeDefer(interaction);
         const query = interaction.options.getString('query', true);
 
         // Spotify / Deezer / Apple Music links: resolve to track list, then match each on YouTube.
@@ -137,7 +158,7 @@ function attachInteractionHandler(client) {
           const sourceName = isSp ? 'Spotify' : isDz ? 'Deezer' : 'Apple Music';
           // Fail fast if the user isn't in a voice channel before the slow lookups.
           prepareVoice(interaction.guild, interaction.member, interaction.channel);
-          await interaction.editReply(`🔍 Reading ${sourceName} link…`);
+          await safeEdit(interaction, `🔍 Reading ${sourceName} link…`);
           const metas = isSp
             ? await resolveSpotify(query)
             : isDz
@@ -153,7 +174,7 @@ function attachInteractionHandler(client) {
             for (const r of results) {
               if (r.status === 'fulfilled') tracks.push(r.value);
             }
-            await interaction.editReply(
+            await safeEdit(interaction, 
               `🔍 ${sourceName}: matched ${tracks.length}/${metas.length} on YouTube…`,
             );
           }
@@ -165,7 +186,7 @@ function attachInteractionHandler(client) {
             .setDescription(preview + (added > 5 ? `\n…and ${added - 5} more` : ''))
             .setFooter({ text: BOT_NAME });
           applyTheme(embed, guildId, { track: tracks[0], guildIcon: guildIcon(interaction.guild) });
-          await interaction.editReply({ content: '', embeds: [embed] });
+          await safeEdit(interaction, { content: '', embeds: [embed] });
           return;
         }
 
@@ -173,7 +194,7 @@ function attachInteractionHandler(client) {
         const playlist = parsePlaylistLink(query);
         if (playlist) {
           prepareVoice(interaction.guild, interaction.member, interaction.channel);
-          await interaction.editReply(`🔍 Reading ${playlist.service} playlist…`);
+          await safeEdit(interaction, `🔍 Reading ${playlist.service} playlist…`);
           const tracks = await resolvePlaylistTracks(query);
           const added = enqueueMany(interaction.guild, interaction.member, interaction.channel, tracks);
           const preview = tracks.slice(0, 5).map((t, i) => `**${i + 1}.** ${t.title}`).join('\n');
@@ -182,7 +203,7 @@ function attachInteractionHandler(client) {
             .setDescription(preview + (added > 5 ? `\n…and ${added - 5} more` : ''))
             .setFooter({ text: BOT_NAME });
           applyTheme(embed, guildId, { track: tracks[0], guildIcon: guildIcon(interaction.guild) });
-          await interaction.editReply({ content: '', embeds: [embed] });
+          await safeEdit(interaction, { content: '', embeds: [embed] });
           return;
         }
 
@@ -197,7 +218,7 @@ function attachInteractionHandler(client) {
           )
           .setFooter({ text: BOT_NAME });
         applyTheme(embed, guildId, { track, guildIcon: guildIcon(interaction.guild) });
-        await interaction.editReply({ embeds: [embed] });
+        await safeEdit(interaction, { embeds: [embed] });
         return;
       }
 
@@ -279,7 +300,7 @@ function attachInteractionHandler(client) {
           break;
         }
         case 'lyrics': {
-          await interaction.deferReply();
+          await safeDefer(interaction);
           const query = interaction.options.getString('query');
           let result = null;
           let label = '';
@@ -293,7 +314,7 @@ function attachInteractionHandler(client) {
             label = current.title;
           }
           if (!result) {
-            await interaction.editReply({ embeds: [okEmbed(`🎤 No lyrics found for **${label}**.`)] });
+            await safeEdit(interaction, { embeds: [okEmbed(`🎤 No lyrics found for **${label}**.`)] });
             break;
           }
           let text = result.lyrics;
@@ -304,7 +325,7 @@ function attachInteractionHandler(client) {
             .setTitle(`🎤 ${title}`.slice(0, 256))
             .setDescription(text)
             .setFooter({ text: `${BOT_NAME} • lyrics via lyrics.ovh` });
-          await interaction.editReply({ embeds: [embed] });
+          await safeEdit(interaction, { embeds: [embed] });
           break;
         }
         case 'shuffle': {
@@ -345,7 +366,7 @@ function attachInteractionHandler(client) {
           break;
         }
         case 'forceplay': {
-          await interaction.deferReply();
+          await safeDefer(interaction);
           const query = interaction.options.getString('query', true);
           prepareVoice(interaction.guild, interaction.member, interaction.channel);
           const track = await resolveLinkedTrack(query);
@@ -357,7 +378,7 @@ function attachInteractionHandler(client) {
             .setFooter({ text: BOT_NAME });
           if (interrupted) embed.addFields({ name: 'Interrupted', value: interrupted, inline: true });
           applyTheme(embed, guildId, { track, guildIcon: guildIcon(interaction.guild) });
-          await interaction.editReply({ embeds: [embed] });
+          await safeEdit(interaction, { embeds: [embed] });
           break;
         }
         case 'theme': {
@@ -401,7 +422,7 @@ function attachInteractionHandler(client) {
       console.error(`[${BOT_NAME}] command error:`, err?.stack || err?.message || err);
       const payload = { embeds: [errEmbed(publicErrorMessage(err))] };
       if (interaction.deferred || interaction.replied) {
-        await interaction.editReply(payload)
+        await safeEdit(interaction, payload)
           .catch(() => interaction.followUp({ ...payload, flags: MessageFlags.Ephemeral }).catch(() => {}));
       } else {
         await interaction.reply({ ...payload, flags: MessageFlags.Ephemeral }).catch(() => {});
