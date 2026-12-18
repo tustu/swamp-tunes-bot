@@ -81,6 +81,14 @@ function getState(guildId) {
       forceSkip: false,
       suppressNextEnd: false,
       guildIcon: null,
+      startToken: 0,
+      resolvingSince: null,
+      playStartedAt: null,
+      lastProgressMs: 0,
+      lastProgressAt: null,
+      autoPausedSince: null,
+      autoPauseAttempts: 0,
+      watchdog: null,
     };
     player.on(AudioPlayerStatus.Idle, () => {
       handleTrackEnd(guildId);
@@ -95,8 +103,100 @@ function getState(guildId) {
       void playNext(guildId);
     });
     guilds.set(guildId, state);
+    startWatchdog(state, guildId);
   }
   return state;
+}
+
+/**
+ * Playback watchdog (v6, Dec 18): a queued song must actually be heard.
+ * The failure this kills: a track resolves fine (the log even says a
+ * door is "playing" it) but nothing reaches voice and the queue sits
+ * forever — player AutoPaused with a dead connection, a stalled ffmpeg
+ * that never ends, Buffering that never buffers, or a queue waiting
+ * behind a player that is not Idle and has no current track. Every 5s:
+ * kick a waiting queue, rejoin voice on AutoPaused (never touches a
+ * user's own /pause), and skip a track whose playback clock has not
+ * moved in 20s so the next queued song plays instead of silence.
+ */
+function startWatchdog(state, guildId) {
+  if (state.watchdog) return;
+  state.watchdog = setInterval(() => {
+    try {
+      const status = state.player.state.status;
+      const now = Date.now();
+      if (!state.current && state.queue.length && status !== AudioPlayerStatus.Idle) {
+        console.log(`[${BOT_NAME}] watchdog: ${state.queue.length} queued, no current, player ${status} — forcing playback start`);
+        state.player.stop(true);
+        setTimeout(() => { if (!state.current && state.queue.length) void playNext(guildId); }, 600);
+        return;
+      }
+      if (!state.current) return;
+      if (status === AudioPlayerStatus.Idle && state.resolvingSince && now - state.resolvingSince > 90_000) {
+        console.log(`[${BOT_NAME}] watchdog: "${state.current.title}" stuck resolving — skipping to next queued song`);
+        state.startToken += 1;
+        cleanupLocalFile(state.current);
+        state.current = null;
+        state.resolvingSince = null;
+        void playNext(guildId);
+        return;
+      }
+      if (status === AudioPlayerStatus.AutoPaused) {
+        if (!state.autoPausedSince) { state.autoPausedSince = now; return; }
+        if (now - state.autoPausedSince < 10_000) return;
+        state.autoPausedSince = null;
+        state.autoPauseAttempts += 1;
+        console.log(`[${BOT_NAME}] watchdog: player AutoPaused (voice connection lost) — rejoining voice, attempt ${state.autoPauseAttempts}`);
+        try { state.connection?.destroy(); } catch { /* already gone */ }
+        state.connection = null;
+        if (state.guild && state.pendingMember) {
+          try { ensureConnection(state, state.guild, state.pendingMember); } catch (err) {
+            console.error(`[${BOT_NAME}] watchdog rejoin failed:`, err.message);
+          }
+        }
+        try { state.player.unpause(); } catch { /* not paused */ }
+        if (state.autoPauseAttempts >= 3) {
+          state.autoPauseAttempts = 0;
+          console.log(`[${BOT_NAME}] watchdog: voice still not back — skipping "${state.current.title}" so the queue moves`);
+          killFfmpeg(state);
+          state.player.stop(true);
+        }
+        return;
+      }
+      state.autoPausedSince = null;
+      if (status === AudioPlayerStatus.Playing) {
+        const ms = state.player.state.resource?.playbackDuration || 0;
+        if (ms !== state.lastProgressMs) {
+          state.lastProgressMs = ms;
+          state.lastProgressAt = now;
+          state.autoPauseAttempts = 0;
+        } else if (state.playStartedAt && now - state.playStartedAt > 25_000
+          && now - (state.lastProgressAt || state.playStartedAt) > 20_000) {
+          console.log(`[${BOT_NAME}] watchdog: "${state.current.title}" playback clock stalled — skipping to next queued song`);
+          killFfmpeg(state);
+          state.player.stop(true);
+        }
+      }
+      if (status === AudioPlayerStatus.Buffering && state.playStartedAt && now - state.playStartedAt > 30_000) {
+        console.log(`[${BOT_NAME}] watchdog: "${state.current.title}" stuck buffering — skipping to next queued song`);
+        killFfmpeg(state);
+        state.player.stop(true);
+      }
+    } catch (err) {
+      console.error(`[${BOT_NAME}] watchdog error:`, err.message);
+    }
+  }, 5_000);
+  state.watchdog.unref?.();
+}
+
+/** Start the queue now, even if the player is not Idle (v6). */
+function kickPlayback(state, guildId) {
+  if (state.current || !state.queue.length) return;
+  const status = state.player.state.status;
+  if (status === AudioPlayerStatus.Idle) { void playNext(guildId); return; }
+  console.log(`[${BOT_NAME}] kick: queue waiting, player ${status} with no current track — forcing start`);
+  state.player.stop(true);
+  setTimeout(() => { if (!state.current && state.queue.length) void playNext(guildId); }, 600);
 }
 
 function announce(state, payload) {
@@ -371,7 +471,7 @@ const RESOLVE_BUDGET_MS = 40_000;
 const PREFETCH_BUDGET_MS = 20_000;
 
 /** Coverage of the requested title's distinctive (non-artist) words, 0..1. */
-const VERSION_WORDS = new Set(['fast', 'sped', 'slowed', 'remix', 'cover', 'karaoke', 'instrumental', 'nightcore', 'reverb', 'jersey', 'freestyle']);
+const VERSION_WORDS = new Set(['fast', 'sped', 'slowed', 'remix', 'cover', 'karaoke', 'instrumental', 'nightcore', 'reverb', 'jersey', 'freestyle', 'live', 'unreleased', 'demo', 'acoustic', 'tribute']);
 // A mix/compilation is not the song (user order, Nov 26: "paper trail"
 // put on a mix). Penalized harder than versions so the plain track
 // always outranks one unless the request itself asked for a mix.
@@ -927,8 +1027,16 @@ export async function hostDiagnostics() {
 
 function startTrack(state, guildId, track) {
   killFfmpeg(state);
+  const token = ++state.startToken;
+  state.resolvingSince = Date.now();
+  state.playStartedAt = null;
+  state.lastProgressMs = 0;
+  state.lastProgressAt = null;
   return (async () => {
     const src = await playableUrlFor(track);
+    // Skipped / stopped / watchdog-moved while resolving: this track
+    // must not burst in over whatever replaced it.
+    if (token !== state.startToken || state.current !== track) return;
     if (!src) throw new Error('No playable source for this track.');
     // Join only once the song is actually in hand — search and stream
     // first, then join, then play. Joining first left the bot sitting
@@ -954,13 +1062,21 @@ function startTrack(state, guildId, track) {
         }
       }
     }
+    if (token !== state.startToken || state.current !== track) return;
+    if (!state.connection) throw new Error('No voice connection to play into.');
+    state.connection.subscribe(state.player);
     const resource = typeof src === 'object'
       ? createPlayDlResource(src.playDl, state.bassBoost, state, track.title)
       : createResource(src, state.bassBoost, state, track.title);
     resource.volume?.setVolume(state.volume);
+    state.resolvingSince = null;
+    state.playStartedAt = Date.now();
     state.player.play(resource);
+    try { state.player.unpause(); } catch { /* not paused */ }
+    console.log(`[${BOT_NAME}] now playing "${track.title}" (voice: ${state.connection.state.status}, player: ${state.player.state.status})`);
     announce(state, { embeds: [nowPlayingEmbed(track, state, guildId)] });
   })().catch((err) => {
+    if (token !== state.startToken || state.current !== track) return;
     console.error(`[${BOT_NAME}] stream error:`, err.message);
     killFfmpeg(state);
     announce(state, `⚠️ Couldn't load **${track.title}** — skipping.`);
@@ -973,7 +1089,16 @@ function startTrack(state, guildId, track) {
 
 async function playNext(guildId) {
   const state = guilds.get(guildId);
-  if (!state || state.player.state.status !== AudioPlayerStatus.Idle) return;
+  if (!state || state.current) return;
+  if (state.player.state.status !== AudioPlayerStatus.Idle) {
+    // A waiting queue behind a non-Idle player with no current track
+    // never started before v6 — force Idle and retry once.
+    if (state.queue.length) {
+      state.player.stop(true);
+      setTimeout(() => { if (!state.current && state.queue.length) void playNext(guildId); }, 600);
+    }
+    return;
+  }
   const next = state.queue.shift();
   if (!next) { killFfmpeg(state); return; } // queue empty — stay connected until /stop or /disconnect
   state.current = next;
@@ -998,7 +1123,11 @@ function ensureConnection(state, guild, member) {
     state.connection.subscribe(state.player);
     wireConnection(state);
   };
-  if (!state.connection || state.connection.state.status === VoiceConnectionStatus.Destroyed) {
+  if (!state.connection
+    || state.connection.state.status === VoiceConnectionStatus.Destroyed
+    || state.connection.state.status === VoiceConnectionStatus.Disconnected) {
+    try { state.connection?.destroy(); } catch { /* already gone */ }
+    state.connection = null;
     joinAndWire();
   } else if (state.connection.joinConfig.channelId !== voiceChannel.id) {
     // User is in a different channel — move the bot to them.
@@ -1093,9 +1222,7 @@ export function enqueue(guild, member, textChannel, track) {
   const state = getState(guild.id);
   state.queue.push({ ...track, requestedBy: member.user.tag });
   const position = state.queue.length + (state.current ? 0 : 1);
-  if (!state.current && state.player.state.status === AudioPlayerStatus.Idle) {
-    void playNext(guild.id);
-  }
+  kickPlayback(state, guild.id);
   prefetchNext(guild.id);
   return { position, state };
 }
@@ -1107,9 +1234,7 @@ export function enqueueMany(guild, member, textChannel, tracks) {
   for (const track of tracks) {
     state.queue.push({ ...track, requestedBy: member.user.tag });
   }
-  if (!state.current && state.player.state.status === AudioPlayerStatus.Idle) {
-    void playNext(guild.id);
-  }
+  kickPlayback(state, guild.id);
   prefetchNext(guild.id);
   return tracks.length;
 }
@@ -1317,8 +1442,8 @@ export function forcePlay(guild, member, textChannel, track) {
       state.suppressNextEnd = false;
       void playNext(guild.id);
     }
-  } else if (state.player.state.status === AudioPlayerStatus.Idle) {
-    void playNext(guild.id);
+  } else {
+    kickPlayback(state, guild.id);
   }
   return { interrupted: interrupted?.title ?? null };
 }
