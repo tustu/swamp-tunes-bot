@@ -161,10 +161,13 @@ export async function resolveTrack(query) {
 // unless the query itself asked for one; if every result is a mix,
 // the first still plays rather than nothing.
 const MIX_TITLE = /\b(mix|megamix|compilation|playlist|full album)\b/i;
+const VERSION_TITLE = /\b(remix|live|edit|rework|flip|bootleg|mashup|sped|slowed|nightcore|karaoke|instrumental|cover)\b/i;
 function pickFirst(list, query) {
   if (!list?.length) return null;
-  if (MIX_TITLE.test(query)) return list[0];
-  return list.find((t) => !MIX_TITLE.test(t.title || '')) || list[0];
+  if (MIX_TITLE.test(query) || VERSION_TITLE.test(query)) return list[0];
+  return list.find((t) => !MIX_TITLE.test(t.title || '') && !VERSION_TITLE.test(t.title || ''))
+    || list.find((t) => !MIX_TITLE.test(t.title || ''))
+    || list[0];
 }
 
 export async function resolveTextQuery(query) {

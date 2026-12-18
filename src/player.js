@@ -471,7 +471,7 @@ const RESOLVE_BUDGET_MS = 40_000;
 const PREFETCH_BUDGET_MS = 20_000;
 
 /** Coverage of the requested title's distinctive (non-artist) words, 0..1. */
-const VERSION_WORDS = new Set(['fast', 'sped', 'slowed', 'remix', 'cover', 'karaoke', 'instrumental', 'nightcore', 'reverb', 'jersey', 'freestyle', 'live', 'unreleased', 'demo', 'acoustic', 'tribute']);
+const VERSION_WORDS = new Set(['fast', 'sped', 'slowed', 'remix', 'cover', 'karaoke', 'instrumental', 'nightcore', 'reverb', 'jersey', 'freestyle', 'live', 'unreleased', 'demo', 'acoustic', 'tribute', 'edit', 'rework', 'flip', 'bootleg', 'mashup']);
 // A mix/compilation is not the song (user order, Nov 26: "paper trail"
 // put on a mix). Penalized harder than versions so the plain track
 // always outranks one unless the request itself asked for a mix.
@@ -496,8 +496,19 @@ function titleScore(requested, candidate) {
   // the plain upload — versions only win when nothing plain is offered.
   const candTitle = normTokens(candidate.title);
   for (const w of candTitle) {
-    if (VERSION_WORDS.has(w) && !reqAll.has(w)) score -= 0.15;
+    // A remix/live/edit is NOT the song the link asked for (Dec 18: a
+    // country Spotify link played a 10-minute EDM remix). Penalize
+    // versions hard so any plain upload outranks them.
+    if (VERSION_WORDS.has(w) && !reqAll.has(w)) score -= 0.35;
     if (MIX_WORDS.has(w) && !reqAll.has(w)) score -= 0.3;
+  }
+  // Duration is identity too: the requested track's length vs the
+  // candidate's. A 608s remix of a 229s song is a different thing.
+  const reqDur = Number(requested.duration) || 0;
+  const candDur = Number(candidate.duration) || 0;
+  if (reqDur > 0 && candDur > 0) {
+    const off = Math.abs(candDur - reqDur) / reqDur;
+    if (off > 0.12) score -= Math.min(0.6, off);
   }
   return Math.max(0, score);
 }

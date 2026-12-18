@@ -14,7 +14,7 @@ export function isDeezerUrl(q) {
   return /deezer\.com/i.test(q);
 }
 
-const fmt = (t) => ({ title: t.title, artist: t.artist?.name || '' });
+const fmt = (t) => ({ title: t.title, artist: t.artist?.name || '', duration: Number(t.duration) || 0 });
 
 /** Resolve a Deezer URL to a list of { title, artist }. Caps at 50 tracks. */
 export async function resolveDeezer(url) {

@@ -115,7 +115,10 @@ async function resolveLinkedTrack(query) {
       ? await resolveDeezer(query)
       : await resolveAppleMusic(query);
   if (!metas.length) throw new Error(`That ${sourceName} link has no playable tracks.`);
-  return findOnYouTube(metas[0].title, metas[0].artist);
+  const track = await findOnYouTube(metas[0].title, metas[0].artist);
+  // The link's own identity wins: exact title, artist and duration, so
+  // candidate ranking can tell the song from a remix/live version.
+  return { ...track, title: metas[0].title, artist: metas[0].artist, duration: metas[0].duration || track.duration };
 }
 
 
@@ -169,7 +172,10 @@ function attachInteractionHandler(client) {
           for (let i = 0; i < metas.length; i += CONCURRENCY) {
             const batch = metas.slice(i, i + CONCURRENCY);
             const results = await Promise.allSettled(
-              batch.map((m) => findOnYouTube(m.title, m.artist)),
+              batch.map(async (m) => {
+                const t = await findOnYouTube(m.title, m.artist);
+                return { ...t, title: m.title, artist: m.artist, duration: m.duration || t.duration };
+              }),
             );
             for (const r of results) {
               if (r.status === 'fulfilled') tracks.push(r.value);

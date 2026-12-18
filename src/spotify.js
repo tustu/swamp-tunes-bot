@@ -54,6 +54,7 @@ function parseSpotifyUrl(url) {
 const fmt = (t) => ({
   title: t.name,
   artist: (t.artists || []).map((a) => a.name).join(', '),
+  duration: t.duration_ms ? Math.round(t.duration_ms / 1000) : 0,
 });
 
 /** Read a Spotify link via the Web API (needs the env keys). Caps at 50 tracks. */
@@ -101,6 +102,7 @@ const embedFmt = (t) => ({
   artist: Array.isArray(t.artists) && t.artists.length
     ? t.artists.map((a) => a.name).filter(Boolean).join(', ')
     : t.subtitle || '',
+  duration: t.duration ? Math.round(t.duration / 1000) : 0,
 });
 
 /** Read a Spotify link from its public embed page. No key, no login. Caps at 50 tracks. */
