@@ -504,12 +504,20 @@ function titleScore(requested, candidate) {
   // nightcore…) covers every title word and ties with the plain song at
   // 1.0. When the request never asked for a version, rank those below
   // the plain upload — versions only win when nothing plain is offered.
-  const candTitle = normTokens(candidate.title);
+  // Version words hide in parentheses ("(gimmix Rework)") and
+  // normTokens strips parentheticals — that blind spot let remixes
+  // rank as the plain song. Detect versions on the RAW title.
+  const rawTokens = (text) => new Set(
+    String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ')
+      .split(' ').filter((w) => w.length > 1),
+  );
+  const candTitle = rawTokens(candidate.title);
+  const reqRaw = rawTokens(requested.title);
   for (const w of candTitle) {
     // A remix/live/edit is NOT the song the link asked for (Dec 18: a
     // country Spotify link played a 10-minute EDM remix). Penalize
     // versions hard so any plain upload outranks them.
-    if (VERSION_WORDS.has(w) && !reqAll.has(w)) score -= 0.35;
+    if (VERSION_WORDS.has(w) && !reqRaw.has(w)) score -= 0.35;
     if (MIX_WORDS.has(w) && !reqAll.has(w)) score -= 0.3;
   }
   // Duration is identity too: the requested track's length vs the
@@ -518,7 +526,7 @@ function titleScore(requested, candidate) {
   // it. A remix/live/edit/cover candidate for a plain request is
   // excluded outright, never a fallback.
   for (const w of candTitle) {
-    if (VERSION_WORDS.has(w) && !reqAll.has(w)) return 0;
+    if (VERSION_WORDS.has(w) && !reqRaw.has(w)) return 0;
   }
   const reqDur = Number(requested.duration) || 0;
   const candDur = Number(candidate.duration) || 0;
