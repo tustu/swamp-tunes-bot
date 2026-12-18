@@ -204,7 +204,7 @@ export function youtubeVideoId(url) {
 export async function getVideoOnInvidious(videoId, opts = {}) {
   const hosts = await invidiousHosts();
   const timeoutMs = opts.timeoutMs || 6_000;
-  for (const host of hosts.slice(0, 2)) {
+  for (const host of hosts.slice(0, 4)) {
     try {
       const res = await fetch(
         `https://${host}/api/v1/videos/${encodeURIComponent(videoId)}?fields=videoId,title,author,lengthSeconds,videoThumbnails`,
@@ -628,8 +628,11 @@ async function invidiousHosts() {
     const hosts = list
       .filter(([, info]) => info && info.type === 'https' && info.api === true)
       .map(([host]) => host);
-    // Seed first (it is the verified one), then any other API instances.
-    const ordered = [...INVIDIOUS_SEED, ...hosts.filter((h) => !INVIDIOUS_SEED.includes(h))];
+    // Discovered API-enabled instances first (Dec 18: both seed hosts
+    // stopped serving the API — 403 / CAPTCHA — and sitting first in
+    // the list they blocked every lookup that only tried the front
+    // hosts). Seed stays as tail fallback.
+    const ordered = [...hosts, ...INVIDIOUS_SEED.filter((h) => !hosts.includes(h))];
     if (ordered.length) invidiousCache = { at: Date.now(), hosts: ordered };
   } catch { /* keep the seed / previous cache */ }
   return invidiousCache.hosts;
@@ -645,7 +648,7 @@ async function invidiousHosts() {
 export async function searchOnInvidious(query, opts = {}) {
   const hosts = await invidiousHosts();
   const timeoutMs = opts.timeoutMs || 6_000;
-  for (const host of hosts.slice(0, 2)) {
+  for (const host of hosts.slice(0, 6)) {
     try {
       const res = await fetch(
         `https://${host}/api/v1/search?q=${encodeURIComponent(query)}&type=video&fields=videoId,title,author,lengthSeconds,videoThumbnails`,
@@ -705,7 +708,7 @@ export async function invidiousStreamFor(videoId, opts = {}) {
   const deadline = opts.deadline || null;
   const hosts = await invidiousHosts();
   let lastErr = null;
-  for (const host of hosts.slice(0, 4)) {
+  for (const host of hosts.slice(0, 6)) {
     const budget = deadline ? deadline - Date.now() : (opts.timeoutMs || 10_000);
     if (budget <= 500) { lastErr = lastErr || new Error('Invidious lookup ran out of time'); break; }
     try {
