@@ -395,7 +395,7 @@ export async function searchOnSoundCloudApi(title, artist, opts = {}) {
   if (!clientId) return [];
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await fetch(
-      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${clientId}&limit=10`,
+      `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(q)}&client_id=${clientId}&limit=20`,
       { headers: { 'User-Agent': SC_UA }, signal: AbortSignal.timeout(timeoutMs) },
     );
     if ((res.status === 401 || res.status === 403) && attempt === 0) {

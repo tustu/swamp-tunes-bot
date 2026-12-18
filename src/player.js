@@ -481,7 +481,7 @@ const RESOLVE_BUDGET_MS = 40_000;
 const PREFETCH_BUDGET_MS = 20_000;
 
 /** Coverage of the requested title's distinctive (non-artist) words, 0..1. */
-const VERSION_WORDS = new Set(['fast', 'sped', 'slowed', 'remix', 'cover', 'karaoke', 'instrumental', 'nightcore', 'reverb', 'jersey', 'freestyle', 'live', 'unreleased', 'demo', 'acoustic', 'tribute', 'edit', 'rework', 'flip', 'bootleg', 'mashup', 'version']);
+const VERSION_WORDS = new Set(['fast', 'sped', 'slowed', 'remix', 'cover', 'karaoke', 'instrumental', 'nightcore', 'reverb', 'jersey', 'freestyle', 'live', 'unreleased', 'demo', 'acoustic', 'tribute', 'edit', 'rework', 'flip', 'bootleg', 'mashup', 'version', 'dj']);
 // A mix/compilation is not the song (user order, Nov 26: "paper trail"
 // put on a mix). Penalized harder than versions so the plain track
 // always outranks one unless the request itself asked for a mix.
@@ -695,6 +695,7 @@ function scQueryFormulations(title, artist) {
   add(core, artist, 'core title+artist');
   add(core, '', 'core title only');
   add(`${core} official audio`, artist, 'official audio');
+  add(`${core} lyrics`, '', 'lyrics');
   return forms;
 }
 export async function resolvePlayable(track, { budgetMs = RESOLVE_BUDGET_MS, priority = 'high' } = {}) {
